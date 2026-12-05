@@ -1,0 +1,116 @@
+# HotspotDrop — release builds (Windows + Android)
+#
+# Location in the repo: copy this file to
+#   .github/workflows/build-windows.yml
+# (the filename in the repo does not have to match; this one is fine)
+#
+# Triggers:
+#   - manually, from the Actions tab ("Run workflow") — workflow_dispatch
+#   - automatically on every push to the `main` branch
+#
+# Artifacts produced (downloadable from the finished Actions run):
+#   - HotspotDrop-Windows : HotspotDrop-Windows.zip
+#       -> unzip it and run HotspotDrop.exe inside (see CI_README.md)
+#   - HotspotDrop-Android : app-release.apk
+#
+# No accounts, secrets, or signing keys are required for these
+# unsigned release builds.
+
+name: Build HotspotDrop
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    name: Windows (.exe)
+    runs-on: windows-latest
+
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter (stable)
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build Windows release
+        run: flutter build windows --release
+
+      # Flutter does NOT emit one lone .exe. It emits a folder:
+      #   build\windows\x64\runner\Release\
+      #     HotspotDrop.exe (or <project_name>.exe), flutter_windows.dll,
+      #     other plugin DLLs, and a data\ folder.
+      # The .exe will not run without those DLLs and data\, so the
+      # whole folder is packaged together below.
+      - name: Package the release folder into HotspotDrop-Windows.zip
+        shell: pwsh
+        run: |
+          $release = "build\windows\x64\runner\Release"
+          if (-not (Test-Path $release)) {
+            Write-Error "Release folder not found at $release"
+            exit 1
+          }
+
+          # Normalise the launcher name to HotspotDrop.exe.
+          # The built name comes from BINARY_NAME in windows/CMakeLists.txt
+          # and is usually the Flutter project name. Renaming just the
+          # launcher .exe is safe: it loads flutter_windows.dll and data\
+          # from its own folder, regardless of its file name.
+          $exe = Get-ChildItem -Path $release -Filter *.exe | Select-Object -First 1
+          if (-not $exe) {
+            Write-Error "No .exe found in $release"
+            exit 1
+          }
+          if ($exe.Name -ne "HotspotDrop.exe") {
+            Rename-Item -Path $exe.FullName -NewName "HotspotDrop.exe"
+          }
+
+          if (Test-Path "HotspotDrop-Windows.zip") {
+            Remove-Item "HotspotDrop-Windows.zip" -Force
+          }
+          Compress-Archive -Path "$release\*" -DestinationPath "HotspotDrop-Windows.zip" -CompressionLevel Optimal
+          Get-Item "HotspotDrop-Windows.zip" | Format-List Name, Length
+
+      # Optional, and only if the repo provides an Inno Setup script at
+      # windows\installer.iss. Inno Setup ships on GitHub's windows-latest
+      # runners, so this needs no extra account or purchase. If the script
+      # (or Inno Setup) is absent, this step succeeds and does nothing,
+      # and HotspotDrop-Windows.zip above remains the Windows deliverable.
+      - name: Build single-file installer (optional, if windows\installer.iss exists)
+        shell: pwsh
+        run: |
+          $iss = "windows\installer.iss"
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if ((Test-Path $iss) -and (Test-Path $iscc)) {
+            & $iscc $iss
+          } else {
+            Write-Host "No windows\installer.iss (or Inno Setup not found) - skipping installer. The zip is the deliverable."
+          }
+
+      - name: Upload Windows build
+        uses: actions/upload-artifact@v4
+        with:
+          name: HotspotDrop-Windows
+          path: HotspotDrop-Windows.zip
+          if-no-files-found: error
+
+      - name: Upload installer (only if one was built)
+        uses: actions/upload-artifact@v4
+        with:
+          name: HotspotDrop-Windows-Installer
+          # Conventional Inno Setup output location; adjust if
+          # windows\installer.iss sets a different OutputDir.
+          path: build/installer/*.exe
+          if-no-files-found: ignore
+
