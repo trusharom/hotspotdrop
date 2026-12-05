@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import '../core/client.dart';
+import '../core/config.dart';
 import '../core/db.dart';
 import '../core/discovery.dart';
 import '../core/platform.dart';
@@ -42,6 +43,28 @@ class AppState extends ChangeNotifier {
         receiveProgress = '$name — ${(got * 100 ~/ total)}%';
         notifyListeners();
       }
+    };
+    // Announce-back wiring: when we see a peer's beacon, we announce
+    // ourselves to it over HTTP (throttled), and when a peer announces to
+    // us, we register it - so discovery works even if one side's inbound
+    // UDP is firewalled.
+    final lastAnnounce = <String, DateTime>{};
+    discovery!.onPeerSeen = (peer) {
+      final now = DateTime.now();
+      final last = lastAnnounce[peer.id];
+      if (last == null || now.difference(last) > const Duration(seconds: 20)) {
+        lastAnnounce[peer.id] = now;
+        client!.announceTo(peer);
+      }
+    };
+    server!.onAnnounce = (info, remoteAddress) {
+      discovery!.registerExternalPeer(
+        id: info['id'] as String,
+        name: (info['name'] as String?) ?? 'Unknown device',
+        platform: (info['platform'] as String?) ?? '',
+        address: remoteAddress,
+        httpPort: (info['httpPort'] as int?) ?? HdConfig.httpPort,
+      );
     };
     await HdPlatform.acquireMulticastLock();
     try {
