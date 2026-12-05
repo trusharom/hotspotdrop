@@ -49,7 +49,11 @@ class AppState extends ChangeNotifier {
     } catch (e) {
       statusLine = 'Transfer server failed to start: $e';
     }
-    await discovery!.start();
+    try {
+      await discovery!.start();
+    } catch (e) {
+      statusLine = 'Discovery failed to start: $e';
+    }
     _peerSub = discovery!.peersStream.listen((list) {
       peers = list;
       _updateStatus();
