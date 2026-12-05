@@ -1,0 +1,108 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'config.dart';
+import 'settings.dart';
+
+class Peer {
+  final String id;
+  String name;
+  String platform;
+  String address;
+  int httpPort;
+  DateTime lastSeen;
+
+  Peer({
+    required this.id,
+    required this.name,
+    required this.platform,
+    required this.address,
+    required this.httpPort,
+    required this.lastSeen,
+  });
+
+  bool get isOnline => DateTime.now().difference(lastSeen) < const Duration(seconds: 7);
+}
+
+/// UDP broadcast discovery: every device beacons on [HdConfig.discoveryPort]
+/// and listens for peers running the same protocol. No server, no cloud.
+class Discovery {
+  final HdSettings settings;
+  RawDatagramSocket? _socket;
+  Timer? _beaconTimer;
+  final Map<String, Peer> peers = {};
+  final _peersCtrl = StreamController<List<Peer>>.broadcast();
+  Stream<List<Peer>> get peersStream => _peersCtrl.stream;
+  bool running = false;
+
+  Discovery(this.settings);
+
+  Map<String, dynamic> _beacon() => {
+        'magic': HdConfig.beaconMagic,
+        'app': HdConfig.appId,
+        'v': HdConfig.protocolVersion,
+        'id': settings.deviceId,
+        'name': settings.deviceName,
+        'platform': Platform.operatingSystem,
+        'httpPort': HdConfig.httpPort,
+        'ts': DateTime.now().millisecondsSinceEpoch,
+      };
+
+  Future<void> start() async {
+    if (running) return;
+    _socket = await RawDatagramSocket.bind(InternetAddress.anyIPv4, HdConfig.discoveryPort, reuseAddress: true, reusePort: true);
+    _socket!.broadcastEnabled = true;
+    running = true;
+    _socket!.listen((event) {
+      if (event != RawSocketEvent.read) return;
+      final dg = _socket!.receive();
+      if (dg == null) return;
+      try {
+        final j = jsonDecode(utf8.decode(dg.data)) as Map<String, dynamic>;
+        if (j['magic'] != HdConfig.beaconMagic || j['id'] == settings.deviceId) return;
+        final id = j['id'] as String;
+        peers[id] = Peer(
+          id: id,
+          name: (j['name'] as String?) ?? 'Unknown device',
+          platform: (j['platform'] as String?) ?? '',
+          address: dg.address.address,
+          httpPort: (j['httpPort'] as int?) ?? HdConfig.httpPort,
+          lastSeen: DateTime.now(),
+        );
+        _peersCtrl.add(peers.values.toList());
+      } catch (_) {
+        // Not one of our beacons — ignore.
+      }
+    });
+    _sendBeacon();
+    _beaconTimer = Timer.periodic(const Duration(seconds: 2), (_) => _sendBeacon());
+    // Prune stale peers from the visible list.
+    Timer.periodic(const Duration(seconds: 5), (_) {
+      final before = peers.length;
+      peers.removeWhere((_, p) => DateTime.now().difference(p.lastSeen) > const Duration(seconds: 30));
+      if (peers.length != before) _peersCtrl.add(peers.values.toList());
+    });
+  }
+
+  void _sendBeacon() {
+    final s = _socket;
+    if (s == null) return;
+    final data = utf8.encode(jsonEncode(_beacon()));
+    try {
+      s.send(data, InternetAddress('255.255.255.255'), HdConfig.discoveryPort);
+    } catch (_) {}
+  }
+
+  /// The peer we should sync to: most recently seen online peer.
+  Peer? get bestPeer {
+    final online = peers.values.where((p) => p.isOnline).toList()
+      ..sort((a, b) => b.lastSeen.compareTo(a.lastSeen));
+    return online.isEmpty ? null : online.first;
+  }
+
+  Future<void> stop() async {
+    _beaconTimer?.cancel();
+    _socket?.close();
+    running = false;
+  }
+}
