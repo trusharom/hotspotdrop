@@ -34,6 +34,21 @@ class TransferClient {
     }
   }
 
+  /// Tells a peer we just discovered (over UDP) that we exist, over HTTP.
+  /// This makes discovery work both ways even when one side's inbound UDP
+  /// is blocked (common with Windows Firewall): the peer registers us from
+  /// this signed request instead of from our beacons.
+  Future<void> announceTo(Peer peer) async {
+    try {
+      await _sendJson(peer, '/announce', {
+        'id': settings.deviceId,
+        'name': settings.deviceName,
+        'platform': Platform.operatingSystem,
+        'httpPort': HdConfig.httpPort,
+      });
+    } catch (_) {}
+  }
+
   Future<void> sendLink(Peer peer, String url) => _sendJson(peer, '/link', {'url': url, 'from': settings.deviceName});
   Future<void> sendText(Peer peer, String text) => _sendJson(peer, '/text', {'text': text, 'from': settings.deviceName});
 
