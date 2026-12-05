@@ -84,13 +84,40 @@ class Discovery {
     });
   }
 
+  List<InternetAddress> _broadcastTargets = [InternetAddress('255.255.255.255')];
+  DateTime _targetsFetchedAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  Future<void> _refreshTargets() async {
+    if (DateTime.now().difference(_targetsFetchedAt) < const Duration(seconds: 30)) return;
+    _targetsFetchedAt = DateTime.now();
+    try {
+      final targets = <String>{'255.255.255.255'};
+      final ifaces = await NetworkInterface.list(type: InternetAddressType.IPv4, includeLoopback: false);
+      for (final iface in ifaces) {
+        for (final addr in iface.addresses) {
+          final parts = addr.address.split('.');
+          if (parts.length == 4) {
+            // Subnet-directed broadcast (assumes /24, true for home/hotspot LANs).
+            targets.add('${parts[0]}.${parts[1]}.${parts[2]}.255');
+          }
+        }
+      }
+      _broadcastTargets = targets.map(InternetAddress.new).toList();
+    } catch (_) {}
+  }
+
   void _sendBeacon() {
     final s = _socket;
     if (s == null) return;
     final data = utf8.encode(jsonEncode(_beacon()));
-    try {
-      s.send(data, InternetAddress('255.255.255.255'), HdConfig.discoveryPort);
-    } catch (_) {}
+    _refreshTargets();
+    // Global broadcast alone is often dropped on Windows / multi-adapter
+    // laptops, so beacon on every interface's subnet broadcast too.
+    for (final target in _broadcastTargets) {
+      try {
+        s.send(data, target, HdConfig.discoveryPort);
+      } catch (_) {}
+    }
   }
 
   /// The peer we should sync to: most recently seen online peer.
