@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:open_filex/open_filex.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../state/app_state.dart';
 
@@ -411,7 +412,10 @@ class InboxTab extends StatelessWidget {
                           final uri = Uri.tryParse(item['payload'] as String);
                           if (uri != null) await launchUrl(uri, mode: LaunchMode.externalApplication);
                         } else if (kind == 'file' && item['file_path'] != null) {
-                          await Share.shareXFiles([XFile(item['file_path'] as String)]);
+                          final r = await OpenFilex.open(item['file_path'] as String);
+                          if (r.type != ResultType.done && context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not open file: ${r.message}')));
+                          }
                         } else {
                           await Clipboard.setData(ClipboardData(text: item['payload'] as String? ?? ''));
                           if (context.mounted) {
@@ -421,7 +425,13 @@ class InboxTab extends StatelessWidget {
                       } else if (v == 'copy') {
                         await Clipboard.setData(ClipboardData(text: (item['payload'] ?? item['file_path'] ?? '') as String));
                       } else if (v == 'share' && item['file_path'] != null) {
-                        await Share.shareXFiles([XFile(item['file_path'] as String)]);
+                        try {
+                          await Share.shareXFiles([XFile(item['file_path'] as String)]);
+                        } catch (e) {
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Share failed on this device: $e')));
+                          }
+                        }
                       } else if (v == 'delete') {
                         await app.removeInboxItem(item['id'] as int);
                       }
