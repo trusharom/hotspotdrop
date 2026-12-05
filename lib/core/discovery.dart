@@ -50,7 +50,14 @@ class Discovery {
 
   Future<void> start() async {
     if (running) return;
-    _socket = await RawDatagramSocket.bind(InternetAddress.anyIPv4, HdConfig.discoveryPort, reuseAddress: true, reusePort: true);
+    // NOTE: reusePort is unsupported on Windows and makes bind() throw there,
+    // which silently killed discovery on Windows while Android worked fine.
+    try {
+      _socket = await RawDatagramSocket.bind(InternetAddress.anyIPv4, HdConfig.discoveryPort,
+          reuseAddress: true, reusePort: !Platform.isWindows);
+    } catch (_) {
+      _socket = await RawDatagramSocket.bind(InternetAddress.anyIPv4, HdConfig.discoveryPort);
+    }
     _socket!.broadcastEnabled = true;
     running = true;
     _socket!.listen((event) {
