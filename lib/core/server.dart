@@ -24,6 +24,7 @@ class TransferServer {
   final _events = StreamController<ReceivedEvent>.broadcast();
   Stream<ReceivedEvent> get events => _events.stream;
   void Function(String fileName, int received, int total)? onFileProgress;
+  void Function(Map<String, dynamic> info, String remoteAddress)? onAnnounce;
 
   TransferServer(this.settings, this.db);
 
@@ -66,6 +67,15 @@ class TransferServer {
           'id': settings.deviceId,
           'name': settings.deviceName,
         });
+      }
+      if (req.method == 'POST' && path == '/announce') {
+        if (!_authed(req, '/announce')) return _deny(req);
+        final body = jsonDecode(await utf8.decoder.bind(req).join()) as Map<String, dynamic>;
+        final remote = req.connectionInfo?.remoteAddress.address ?? '';
+        if ((body['id'] as String?)?.isNotEmpty == true && remote.isNotEmpty) {
+          onAnnounce?.call(body, remote);
+        }
+        return _json(req, {'ok': true});
       }
       if (req.method == 'POST' && path == '/link') {
         if (!_authed(req, '/link')) return _deny(req);
