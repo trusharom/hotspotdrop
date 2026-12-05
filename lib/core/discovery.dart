@@ -33,6 +33,7 @@ class Discovery {
   final Map<String, Peer> peers = {};
   final _peersCtrl = StreamController<List<Peer>>.broadcast();
   Stream<List<Peer>> get peersStream => _peersCtrl.stream;
+  void Function(Peer peer)? onPeerSeen;
   bool running = false;
 
   Discovery(this.settings);
@@ -68,7 +69,7 @@ class Discovery {
         final j = jsonDecode(utf8.decode(dg.data)) as Map<String, dynamic>;
         if (j['magic'] != HdConfig.beaconMagic || j['id'] == settings.deviceId) return;
         final id = j['id'] as String;
-        peers[id] = Peer(
+        final peer = Peer(
           id: id,
           name: (j['name'] as String?) ?? 'Unknown device',
           platform: (j['platform'] as String?) ?? '',
@@ -76,7 +77,9 @@ class Discovery {
           httpPort: (j['httpPort'] as int?) ?? HdConfig.httpPort,
           lastSeen: DateTime.now(),
         );
+        peers[id] = peer;
         _peersCtrl.add(peers.values.toList());
+        onPeerSeen?.call(peer);
       } catch (_) {
         // Not one of our beacons — ignore.
       }
@@ -125,6 +128,27 @@ class Discovery {
         s.send(data, target, HdConfig.discoveryPort);
       } catch (_) {}
     }
+  }
+
+  /// Registers a peer that announced itself over HTTP (see
+  /// TransferClient.announceTo) - used when UDP beacons don't reach us.
+  void registerExternalPeer({
+    required String id,
+    required String name,
+    required String platform,
+    required String address,
+    required int httpPort,
+  }) {
+    if (id == settings.deviceId) return;
+    peers[id] = Peer(
+      id: id,
+      name: name,
+      platform: platform,
+      address: address,
+      httpPort: httpPort,
+      lastSeen: DateTime.now(),
+    );
+    _peersCtrl.add(peers.values.toList());
   }
 
   /// The peer we should sync to: most recently seen online peer.
