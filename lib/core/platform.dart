@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter/services.dart';
+import 'background.dart';
 
 /// Android-only platform glue: Wi-Fi MulticastLock (needed for UDP broadcast
 /// discovery on many phones) and the system Share Sheet intent receiver.
@@ -19,6 +20,31 @@ class HdPlatform {
     if (!Platform.isAndroid) return;
     try {
       await _wifi.invokeMethod('releaseMulticastLock');
+    } catch (_) {}
+  }
+
+  /// Applies the Auto-start preference:
+  /// - Windows: HKCU Run registry entry launching the exe with --autostart
+  ///   (it then starts hidden in the tray, sync engine live).
+  /// - Android: starts/stops the foreground sync service, which is also
+  ///   registered to auto-start on boot.
+  static Future<void> applyAutoStart(bool enable) async {
+    try {
+      if (Platform.isWindows) {
+        const key = r'HKCU\Software\Microsoft\Windows\CurrentVersion\Run';
+        if (enable) {
+          final exe = Platform.resolvedExecutable;
+          await Process.run('reg', ['add', key, '/v', 'HotspotDrop', '/t', 'REG_SZ', '/d', '"$exe" --autostart', '/f']);
+        } else {
+          await Process.run('reg', ['delete', key, '/v', 'HotspotDrop', '/f']);
+        }
+      } else if (Platform.isAndroid) {
+        if (enable) {
+          await startBackgroundService();
+        } else {
+          stopBackgroundService();
+        }
+      }
     } catch (_) {}
   }
 
