@@ -6,8 +6,30 @@ import 'package:window_manager/window_manager.dart';
 import 'state/app_state.dart';
 import 'ui/home.dart';
 
-Future<void> main() async {
+class _TrayHandler with TrayListener {
+  final bool startHidden;
+  _TrayHandler(this.startHidden);
+
+  @override
+  void onTrayIconMouseDown() {
+    windowManager.show();
+    windowManager.focus();
+  }
+
+  @override
+  void onTrayMenuItemClick(MenuItem menuItem) {
+    if (menuItem.key == 'show') {
+      windowManager.show();
+      windowManager.focus();
+    } else if (menuItem.key == 'quit') {
+      windowManager.destroy();
+    }
+  }
+}
+
+Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
+  final startHidden = Platform.isWindows && args.contains('--autostart');
   if (Platform.isWindows) {
     try {
       await windowManager.ensureInitialized();
@@ -19,9 +41,15 @@ Future<void> main() async {
         backgroundColor: Color(0xFF050B14),
       );
       await windowManager.waitUntilReadyToShow(options, () async {
-        await windowManager.show();
-        await windowManager.focus();
+        if (startHidden) {
+          // Launched at login via --autostart: stay in the tray, engine live.
+          await windowManager.hide();
+        } else {
+          await windowManager.show();
+          await windowManager.focus();
+        }
       });
+      trayManager.addListener(_TrayHandler(startHidden));
       await trayManager.setIcon('assets/tray_icon.ico');
       await trayManager.setToolTip('HotspotDrop — peer-to-peer drop');
       final menu = Menu(items: [
