@@ -8,94 +8,60 @@ import '../core/discovery.dart';
 import '../core/platform.dart';
 import '../core/server.dart';
 import '../core/settings.dart';
+import '../core/sync_engine.dart';
 
 class AppState extends ChangeNotifier {
-  HdSettings? settings;
-  final HdDb db = HdDb();
-  Discovery? discovery;
-  TransferServer? server;
-  TransferClient? client;
+  final SyncEngine engine = SyncEngine(HdDb());
+
+  HdSettings? get settings => engine.settings;
+  HdDb get db => engine.db;
+  Discovery? get discovery => engine.discovery;
+  TransferServer? get server => engine.server;
+  TransferClient? get client => engine.client;
 
   List<Peer> peers = [];
   List<Map<String, dynamic>> outbox = [];
   List<Map<String, dynamic>> inbox = [];
   List<Map<String, dynamic>> activity = [];
   bool ready = false;
-  bool flushing = false;
-  String statusLine = 'Starting…';
-  String? receiveProgress; // "file.mp4 — 42%"
+  bool get flushing => engine.flushing;
+  String statusLine = 'Starting\u2026';
+  String? receiveProgress;
   String? sendProgress;
 
-  StreamSubscription? _peerSub;
-  StreamSubscription? _recvSub;
-  Timer? _flushTimer;
-
-  Peer? get peer => discovery?.bestPeer;
+  Peer? get peer => engine.peer;
   bool get peerOnline => peer != null;
 
   Future<void> init() async {
-    settings = await HdSettings.load();
-    discovery = Discovery(settings!);
-    server = TransferServer(settings!, db);
-    client = TransferClient(settings!);
-    server!.onFileProgress = (name, got, total) {
-      if (total > 0) {
-        receiveProgress = '$name — ${(got * 100 ~/ total)}%';
-        notifyListeners();
-      }
-    };
-    // Announce-back wiring: when we see a peer's beacon, we announce
-    // ourselves to it over HTTP (throttled), and when a peer announces to
-    // us, we register it - so discovery works even if one side's inbound
-    // UDP is firewalled.
-    final lastAnnounce = <String, DateTime>{};
-    discovery!.onPeerSeen = (peer) {
-      final now = DateTime.now();
-      final last = lastAnnounce[peer.id];
-      if (last == null || now.difference(last) > const Duration(seconds: 20)) {
-        lastAnnounce[peer.id] = now;
-        client!.announceTo(peer);
-      }
-    };
-    server!.onAnnounce = (info, remoteAddress) {
-      discovery!.registerExternalPeer(
-        id: info['id'] as String,
-        name: (info['name'] as String?) ?? 'Unknown device',
-        platform: (info['platform'] as String?) ?? '',
-        address: remoteAddress,
-        httpPort: (info['httpPort'] as int?) ?? HdConfig.httpPort,
-      );
-    };
-    await HdPlatform.acquireMulticastLock();
-    try {
-      await server!.start();
-    } catch (e) {
-      statusLine = 'Transfer server failed to start: $e';
-    }
-    try {
-      await discovery!.start();
-    } catch (e) {
-      statusLine = 'Discovery failed to start: $e';
-    }
-    _peerSub = discovery!.peersStream.listen((list) {
-      peers = list;
+    engine.onPeersChanged = () {
+      peers = engine.discovery?.peers.values.toList() ?? [];
       _updateStatus();
       notifyListeners();
-      if (settings!.autoSync) flushQueue();
-    });
-    _recvSub = server!.events.listen((_) async {
-      receiveProgress = null;
-      await refreshLists();
-    });
-    _flushTimer = Timer.periodic(const Duration(seconds: 15), (_) {
-      if (settings?.autoSync ?? false) flushQueue();
-    });
-    await db.log('HotspotDrop started on ${settings!.deviceName}');
+    };
+    engine.onReceived = () => refreshLists();
+    engine.onSendProgress = (p) {
+      sendProgress = p;
+      notifyListeners();
+    };
+    engine.onReceiveProgress = (p) {
+      receiveProgress = p;
+      notifyListeners();
+    };
+    engine.onStatusHint = (s) {
+      statusLine = s;
+      notifyListeners();
+    };
+    await HdPlatform.acquireMulticastLock();
+    await engine.start();
+    if (engine.lastError != null) statusLine = engine.lastError!;
+    peers = engine.discovery?.peers.values.toList() ?? [];
     await refreshLists();
     ready = true;
     _updateStatus();
     notifyListeners();
-    await handleSharedContent();
+    if (settings?.autoStart ?? false) {
+      HdPlatform.applyAutoStart(true);
+    }
   }
 
   void _updateStatus() {
@@ -135,55 +101,9 @@ class AppState extends ChangeNotifier {
     if (settings!.autoSync) flushQueue();
   }
 
-  /// FIFO flusher: sends queued items in order while a paired peer is online.
   Future<void> flushQueue() async {
-    if (flushing || !ready) return;
-    final p = peer;
-    if (p == null) return;
-    flushing = true;
-    try {
-      if (!await client!.ping(p)) {
-        statusLine = '${p.name} found, but pairing code does not match — check Pairing on both devices.';
-        notifyListeners();
-        return;
-      }
-      _updateStatus();
-      final items = await db.queued();
-      for (final item in items) {
-        final id = item['id'] as int;
-        await db.setOutboxStatus(id, 'sending', bumpAttempt: true);
-        try {
-          switch (item['kind']) {
-            case 'link':
-              await client!.sendLink(p, item['payload'] as String);
-              break;
-            case 'text':
-              await client!.sendText(p, item['payload'] as String);
-              break;
-            case 'file':
-              final f = File(item['file_path'] as String);
-              if (!await f.exists()) throw Exception('file no longer exists');
-              await client!.sendFile(p, f, item['file_name'] as String, onProgress: (sent, total) {
-                if (total > 0) {
-                  sendProgress = '${item['file_name']} — ${(sent * 100 ~/ total)}%';
-                  notifyListeners();
-                }
-              });
-              sendProgress = null;
-              break;
-          }
-          await db.setOutboxStatus(id, 'sent');
-          await db.log('Sent ${item['kind']} to ${p.name}');
-        } catch (e) {
-          await db.setOutboxStatus(id, 'failed', error: e.toString());
-          await db.log('Failed ${item['kind']}: $e');
-          break; // keep FIFO order; retry on next pass
-        }
-      }
-    } finally {
-      flushing = false;
-      await refreshLists();
-    }
+    await engine.flushQueue();
+    await refreshLists();
   }
 
   Future<void> retryItem(int id) async {
@@ -247,6 +167,13 @@ class AppState extends ChangeNotifier {
     await refreshLists();
   }
 
+  Future<void> setAutoStart(bool v) async {
+    settings!.autoStart = v;
+    await settings!.save();
+    notifyListeners();
+    await HdPlatform.applyAutoStart(v);
+  }
+
   Future<void> setAutoSync(bool v) async {
     settings!.autoSync = v;
     await settings!.save();
@@ -256,11 +183,7 @@ class AppState extends ChangeNotifier {
 
   @override
   void dispose() {
-    _peerSub?.cancel();
-    _recvSub?.cancel();
-    _flushTimer?.cancel();
-    discovery?.stop();
-    server?.stop();
+    engine.stop();
     HdPlatform.releaseMulticastLock();
     super.dispose();
   }
