@@ -9,12 +9,14 @@ class HdSettings {
   String deviceName;
   String pairingCode; // human code, e.g. HD-7K2P-9QX4
   bool autoSync;
+  bool autoStart;
 
   HdSettings({
     required this.deviceId,
     required this.deviceName,
     required this.pairingCode,
     this.autoSync = true,
+    this.autoStart = true,
   });
 
   List<int> get hmacKey => HdConfig.keyFromPairingCode(pairingCode);
@@ -24,6 +26,7 @@ class HdSettings {
         'deviceName': deviceName,
         'pairingCode': pairingCode,
         'autoSync': autoSync,
+        'autoStart': autoStart,
       };
 
   static String _randomCode() {
@@ -53,6 +56,7 @@ class HdSettings {
           deviceName: j['deviceName'] as String,
           pairingCode: j['pairingCode'] as String,
           autoSync: (j['autoSync'] as bool?) ?? true,
+          autoStart: (j['autoStart'] as bool?) ?? true,
         );
       } catch (_) {
         // fall through to fresh settings
