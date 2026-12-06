@@ -617,6 +617,12 @@ class _PairingTabState extends State<PairingTab> {
                   value: s.autoSync,
                   onChanged: app.setAutoSync,
                 ),
+                SwitchListTile(
+                  title: const Text('Auto-start'),
+                  subtitle: const Text('Start HotspotDrop automatically (Windows login / phone boot) so both devices sync as soon as they meet'),
+                  value: s.autoStart,
+                  onChanged: app.setAutoStart,
+                ),
               ]),
             ),
           ),
