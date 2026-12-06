@@ -79,6 +79,12 @@ class HdDb {
     return d.query('outbox', orderBy: 'created_at DESC', limit: 100);
   }
 
+  Future<Map<String, dynamic>?> outboxItem(int id) async {
+    final d = await db;
+    final rows = await d.query('outbox', where: 'id = ?', whereArgs: [id], limit: 1);
+    return rows.isEmpty ? null : rows.first;
+  }
+
   Future<void> setOutboxStatus(int id, String status, {String? error, bool bumpAttempt = false}) async {
     final d = await db;
     final values = <String, dynamic>{'status': status, 'last_error': error};
