@@ -10,6 +10,7 @@ class HdSettings {
   String pairingCode; // human code, e.g. HD-7K2P-9QX4
   bool autoSync;
   bool autoStart;
+  String? receiveDir; // null = default (Documents/HotspotDrop/Received)
 
   HdSettings({
     required this.deviceId,
@@ -17,6 +18,7 @@ class HdSettings {
     required this.pairingCode,
     this.autoSync = true,
     this.autoStart = true,
+    this.receiveDir,
   });
 
   List<int> get hmacKey => HdConfig.keyFromPairingCode(pairingCode);
@@ -27,6 +29,7 @@ class HdSettings {
         'pairingCode': pairingCode,
         'autoSync': autoSync,
         'autoStart': autoStart,
+        'receiveDir': receiveDir,
       };
 
   static String _randomCode() {
@@ -57,6 +60,7 @@ class HdSettings {
           pairingCode: j['pairingCode'] as String,
           autoSync: (j['autoSync'] as bool?) ?? true,
           autoStart: (j['autoStart'] as bool?) ?? true,
+          receiveDir: j['receiveDir'] as String?,
         );
       } catch (_) {
         // fall through to fresh settings
