@@ -31,6 +31,12 @@ class TransferServer {
   bool get running => _server != null;
 
   Future<Directory> receivedDir() async {
+    final custom = settings.receiveDir;
+    if (custom != null && custom.trim().isNotEmpty) {
+      final dir = Directory(custom.trim());
+      if (!await dir.exists()) await dir.create(recursive: true);
+      return dir;
+    }
     final docs = await getApplicationDocumentsDirectory();
     final dir = Directory('${docs.path}/HotspotDrop/Received');
     if (!await dir.exists()) await dir.create(recursive: true);
