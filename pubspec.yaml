@@ -1,7 +1,7 @@
 name: hotspotdrop
 description: "HotspotDrop — zero-cloud peer-to-peer file & link transfer between Android and Windows, with offline sync queue."
 publish_to: 'none'
-version: 1.0.0+1
+version: 1.0.3+5
 
 environment:
   sdk: ^3.5.0
