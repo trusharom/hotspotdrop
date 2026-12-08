@@ -617,6 +617,29 @@ class _PairingTabState extends State<PairingTab> {
                   value: s.autoSync,
                   onChanged: app.setAutoSync,
                 ),
+                FutureBuilder<String>(
+                  future: app.receiveDirPath(),
+                  builder: (context, snap) => ListTile(
+                    leading: const Icon(Icons.folder_outlined),
+                    title: const Text('Received files folder'),
+                    subtitle: Text(snap.data ?? '...', maxLines: 2, overflow: TextOverflow.ellipsis),
+                    trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                      if (s.receiveDir != null)
+                        IconButton(
+                          icon: const Icon(Icons.restore),
+                          tooltip: 'Reset to default',
+                          onPressed: () => app.setReceiveDir(null),
+                        ),
+                      TextButton(
+                        onPressed: () async {
+                          final dir = await FilePicker.platform.getDirectoryPath();
+                          if (dir != null) await app.setReceiveDir(dir);
+                        },
+                        child: const Text('Change'),
+                      ),
+                    ]),
+                  ),
+                ),
                 SwitchListTile(
                   title: const Text('Auto-start'),
                   subtitle: const Text('Start HotspotDrop automatically (Windows login / phone boot) so both devices sync as soon as they meet'),
