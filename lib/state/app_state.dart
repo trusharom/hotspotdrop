@@ -167,6 +167,21 @@ class AppState extends ChangeNotifier {
     await refreshLists();
   }
 
+  Future<void> setReceiveDir(String? path) async {
+    settings!.receiveDir = (path != null && path.trim().isNotEmpty) ? path.trim() : null;
+    await settings!.save();
+    await db.log('Receive folder changed');
+    notifyListeners();
+  }
+
+  Future<String> receiveDirPath() async {
+    try {
+      return (await engine.server!.receivedDir()).path;
+    } catch (_) {
+      return settings?.receiveDir ?? 'Default';
+    }
+  }
+
   Future<void> setAutoStart(bool v) async {
     settings!.autoStart = v;
     await settings!.save();
